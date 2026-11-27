@@ -25,6 +25,7 @@ jobs:
       - run: npm run build
       - run: npx cap add android
       - run: npx cap sync android
+      - run: pip install pillow
       - name: Patch Android project
         run: python3 scripts/patch-android.py
         env:

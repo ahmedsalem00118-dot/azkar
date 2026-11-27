@@ -1,4 +1,5 @@
-import os, re, subprocess, sys
+import os, re
+from PIL import Image
 
 root = 'android'
 gradle = os.path.join(root, 'app', 'build.gradle')
@@ -32,7 +33,7 @@ sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
 for d, px in sizes.items():
     folder = os.path.join(res, 'mipmap-' + d)
     for name in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
-        subprocess.run(['convert', 'public/pwa-512x512.png', '-resize', f'{px}x{px}', os.path.join(folder, name)], check=True)
+        Image.open('public/pwa-512x512.png').convert('RGBA').resize((px, px), Image.LANCZOS).save(os.path.join(folder, name))
 any26 = os.path.join(res, 'mipmap-anydpi-v26')
 if os.path.isdir(any26):
     for f in os.listdir(any26):
