@@ -1,47 +1,16 @@
 import { MuezzinOption, PrayerNotificationSettings } from '../types/prayer';
 
 export const MUEZZIN_LIST: MuezzinOption[] = [
-  {
-    id: 'makkah',
-    name: 'أذان الحرم المكي الشريف',
-    city: 'مكة المكرمة (الشيخ علي ملا)',
-    audioUrl: 'https://media.sd.ma/assabile/adhan_3435345/001.mp3',
-  },
-  {
-    id: 'madinah',
-    name: 'أذان المسجد النبوي الشريف',
-    city: 'المدينة المنورة',
-    audioUrl: 'https://media.sd.ma/assabile/adhan_3435345/002.mp3',
-  },
-  {
-    id: 'aqsa',
-    name: 'أذان المسجد الأقصى المبارك',
-    city: 'القدس الشريف',
-    audioUrl: 'https://media.sd.ma/assabile/adhan_3435345/003.mp3',
-  },
-  {
-    id: 'cairo',
-    name: 'أذان مصر (الشيخ محمد رفعت)',
-    city: 'القاهرة',
-    audioUrl: 'https://download.quranicaudio.com/athan/rifat.mp3',
-  },
-  {
-    id: 'alafasy',
-    name: 'أذان بصوت الشيخ مشاري العفاسي',
-    city: 'الكويت',
-    audioUrl: 'https://download.quranicaudio.com/athan/mishari_rashid_alafasy.mp3',
-  },
-  {
-    id: 'daghistani',
-    name: 'أذان الشيخ عبد الباسط عبد الصمد',
-    city: 'مصر',
-    audioUrl: 'https://download.quranicaudio.com/athan/abdulbasit_abdussamad.mp3',
-  },
+  { id: 'adhan1', name: 'الأذان الأول', city: 'صوت مدمج في التطبيق', audioUrl: '/audio/adhan/adhan1.mp3' },
+  { id: 'adhan2', name: 'الأذان الثاني', city: 'صوت مدمج في التطبيق', audioUrl: '/audio/adhan/adhan2.mp3' },
+  { id: 'adhan3', name: 'الأذان الثالث', city: 'صوت مدمج في التطبيق', audioUrl: '/audio/adhan/adhan3.mp3' },
+  { id: 'adhan4', name: 'الأذان الرابع', city: 'صوت مدمج في التطبيق', audioUrl: '/audio/adhan/adhan4.mp3' },
+  { id: 'adhan5', name: 'الأذان الخامس', city: 'صوت مدمج في التطبيق', audioUrl: '/audio/adhan/adhan5.mp3' },
 ];
 
 export const DEFAULT_PRAYER_SETTINGS: PrayerNotificationSettings = {
   adhanSoundEnabled: true,
-  selectedMuezzinId: 'makkah',
+  selectedMuezzinId: 'adhan1',
   prePrayerAlertEnabled: true,
   prePrayerMinutes: 15,
   enabledPrayers: {

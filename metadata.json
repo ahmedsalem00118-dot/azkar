@@ -1,8 +1,0 @@
-{
-  "name": "اذكر الله ",
-  "description": "تطبيق إسلامي متكامل مع المصحف الشريف وتلاوات كبار القراء، وأذكار حصن المسلم ومواقيت الصلاة، صدقة جارية على روح عبد الفتاح أمين سالم رحمه الله.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

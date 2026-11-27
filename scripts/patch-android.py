@@ -1,0 +1,40 @@
+import os, re, subprocess, sys
+
+root = 'android'
+gradle = os.path.join(root, 'app', 'build.gradle')
+s = open(gradle).read()
+
+run = os.environ.get('GITHUB_RUN_NUMBER', '1')
+s = re.sub(r'versionCode \d+', 'versionCode ' + run, s)
+s = re.sub(r'versionName "[^"]*"', 'versionName "1.0.' + run + '"', s)
+s += '''
+android {
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("KS_PATH") ?: "release.keystore")
+            storePassword System.getenv("KS_PASS")
+            keyAlias "azkar"
+            keyPassword System.getenv("KS_PASS")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+}
+'''
+open(gradle, 'w').write(s)
+
+# Launcher icons from the app icon (legacy PNG icons, remove adaptive xml so they are used)
+res = os.path.join(root, 'app', 'src', 'main', 'res')
+sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+for d, px in sizes.items():
+    folder = os.path.join(res, 'mipmap-' + d)
+    for name in ('ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'):
+        subprocess.run(['convert', 'public/pwa-512x512.png', '-resize', f'{px}x{px}', os.path.join(folder, name)], check=True)
+any26 = os.path.join(res, 'mipmap-anydpi-v26')
+if os.path.isdir(any26):
+    for f in os.listdir(any26):
+        os.remove(os.path.join(any26, f))
+print('patched')

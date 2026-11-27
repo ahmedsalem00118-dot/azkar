@@ -4,12 +4,12 @@ import { QuranBookmark } from '../types/quran';
 
 /**
  * Returns King Fahd Complex official high-definition Madinah Mushaf page image URL
- * Cached via high-performance CDN (1024px width)
+ * Bundled locally for offline use (1024px width)
  */
 export function getPageImageUrl(pageNumber: number): string {
   const p = Math.max(1, Math.min(604, Math.round(pageNumber)));
   const pageStr = String(p).padStart(3, '0');
-  return `https://files.quran.app/hafs/madani/width_1024/page${pageStr}.png`;
+  return `/mushaf/${pageStr}.png`;
 }
 
 /**

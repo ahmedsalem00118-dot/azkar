@@ -1,0 +1,9 @@
+{
+  "appId": "com.azkar.app",
+  "appName": "اذكر الله",
+  "webDir": "dist",
+  "backgroundColor": "#064e3b",
+  "android": {
+    "allowMixedContent": false
+  }
+}

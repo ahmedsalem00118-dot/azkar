@@ -1,3 +1,4 @@
+import { Coordinates, CalculationMethod, CalculationParameters, PrayerTimes } from 'adhan';
 // City options for Arab and Islamic countries with high accuracy
 export interface CityOption {
   id: string;
@@ -62,68 +63,52 @@ export function formatTo12Hour(time24: string): string {
   return `${h}:${m} ${period}`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function toHHMM(d: Date): string {
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function paramsForMethod(method: number): CalculationParameters {
+  switch (method) {
+    case 5:
+      return CalculationMethod.Egyptian();
+    case 4:
+      return CalculationMethod.UmmAlQura();
+    case 13:
+      return CalculationMethod.Turkey();
+    default:
+      return CalculationMethod.MuslimWorldLeague();
+  }
+}
+
+// Prayer times are calculated on the device (no internet needed).
 export async function fetchPrayerTimes(city: CityOption): Promise<PrayerTimesResult> {
-  const cacheKey = `prayer_times_${city.id}_${new Date().toISOString().slice(0, 10)}`;
-  if (typeof window !== 'undefined') {
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) return JSON.parse(cached);
-    } catch {
-      // Ignore
-    }
-  }
+  const today = new Date();
+  const params = paramsForMethod(city.method);
+  const times = new PrayerTimes(new Coordinates(city.lat, city.lng), today, params);
 
-  // Fetch using Aladhan API
+  let hijriDate = '';
   try {
-    const today = new Date();
-    const day = today.getDate();
-    const month = today.getMonth() + 1;
-    const year = today.getFullYear();
-    const url = `https://api.aladhan.com/v1/timings/${day}-${month}-${year}?latitude=${city.lat}&longitude=${city.lng}&method=${city.method}`;
-
-    const res = await fetch(url);
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.data && json.data.timings) {
-        const timings = json.data.timings;
-        const hijri = json.data.date?.hijri;
-        const hijriDate = hijri ? `${hijri.day} ${hijri.month.ar} ${hijri.year} هـ` : '';
-        const gregorianDate = json.data.date?.readable || '';
-
-        const result: PrayerTimesResult = {
-          fajr: timings.Fajr.split(' ')[0],
-          sunrise: timings.Sunrise.split(' ')[0],
-          dhuhr: timings.Dhuhr.split(' ')[0],
-          asr: timings.Asr.split(' ')[0],
-          maghrib: timings.Maghrib.split(' ')[0],
-          isha: timings.Isha.split(' ')[0],
-          hijriDate,
-          gregorianDate,
-        };
-
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(result));
-          } catch {
-            // Storage full
-          }
-        }
-        return result;
-      }
-    }
+    hijriDate = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(today);
   } catch {
-    // Fallback below
+    hijriDate = '';
   }
 
-  // Sensible default fallback based on approximate astronomical times
   return {
-    fajr: "04:30",
-    sunrise: "05:55",
-    dhuhr: "11:58",
-    asr: "15:25",
-    maghrib: "18:02",
-    isha: "19:20",
-    hijriDate: "ربيع الآخر 1448 هـ",
-    gregorianDate: new Date().toLocaleDateString('ar-EG'),
+    fajr: toHHMM(times.fajr),
+    sunrise: toHHMM(times.sunrise),
+    dhuhr: toHHMM(times.dhuhr),
+    asr: toHHMM(times.asr),
+    maghrib: toHHMM(times.maghrib),
+    isha: toHHMM(times.isha),
+    hijriDate,
+    gregorianDate: today.toLocaleDateString('ar-EG'),
   };
 }

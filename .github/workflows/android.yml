@@ -1,0 +1,50 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap add android
+      - run: npx cap sync android
+      - name: Patch Android project
+        run: python3 scripts/patch-android.py
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+      - name: Restore signing key
+        run: echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+        env:
+          KS_PATH: ${{ runner.temp }}/release.keystore
+          KS_PASS: ${{ secrets.KS_PASS }}
+      - name: Publish release
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Azkar.apk
+          ls -l Azkar.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "اذكر الله" --notes "Latest Android build" --latest
+          gh release upload latest Azkar.apk --clobber
+          gh release edit latest --latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
