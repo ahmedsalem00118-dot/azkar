@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#064e3b"/>
+      <stop offset="50%" stop-color="#047857"/>
+      <stop offset="100%" stop-color="#022c22"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#ca8a04"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- Background with subtle iOS squircle shape -->
+  <rect width="512" height="512" rx="115" fill="url(#bg)"/>
+  
+  <!-- Subtle decorative Islamic star pattern ring -->
+  <circle cx="256" cy="256" r="190" fill="none" stroke="#34d399" stroke-width="2.5" opacity="0.25" stroke-dasharray="8 8"/>
+  <circle cx="256" cy="256" r="160" fill="none" stroke="url(#gold)" stroke-width="1.5" opacity="0.3"/>
+
+  <!-- Islamic Crescent and Star with prayer beads -->
+  <g filter="url(#shadow)">
+    <!-- Crescent -->
+    <path d="M 285 140 A 115 115 0 1 0 350 350 A 95 95 0 1 1 285 140 Z" fill="url(#gold)"/>
+    
+    <!-- Star -->
+    <polygon points="340,195 348,215 370,215 352,228 359,250 340,237 321,250 328,228 310,215 332,215" fill="url(#gold)"/>
+
+    <!-- Small central Quran/Mihrab motif -->
+    <path d="M 220 280 Q 256 250 292 280 L 292 340 Q 256 315 220 340 Z" fill="#ffffff" opacity="0.95"/>
+    <path d="M 256 255 L 256 325" stroke="#047857" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>
