@@ -39,3 +39,28 @@ if os.path.isdir(any26):
     for f in os.listdir(any26):
         os.remove(os.path.join(any26, f))
 print('patched')
+
+# Capacitor recreates android/ on CI. Install only the Azkar Android update bridge.
+from pathlib import Path
+import shutil
+
+native = Path(root) / 'app/src/main/java/com/azkar/app'
+shutil.copyfile('scripts/AzkarUpdater.java', native / 'AzkarUpdater.java')
+activity = native / 'MainActivity.java'
+source = activity.read_text()
+original = 'public class MainActivity extends BridgeActivity {}'
+if source.count(original) != 1:
+    raise RuntimeError('Unexpected Capacitor activity template')
+activity.write_text(source.replace(original, '''public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(android.os.Bundle state) {
+        registerPlugin(AzkarUpdater.class);
+        super.onCreate(state);
+    }
+}'''))
+manifest = Path(root) / 'app/src/main/AndroidManifest.xml'
+xml = manifest.read_text()
+marker = '<uses-permission android:name="android.permission.INTERNET" />'
+if xml.count(marker) != 1:
+    raise RuntimeError('Unexpected Capacitor manifest template')
+manifest.write_text(xml.replace(marker, marker + '\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'))
