@@ -48,6 +48,11 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
     return CITIES_LIST[0]; // Cairo default
   });
 
+  const [hasChosenCity, setHasChosenCity] = useState(() => {
+    const cityId = localStorage.getItem('user_prayer_city');
+    return CITIES_LIST.some(city => city.id === cityId);
+  });
+
   const [timings, setTimings] = useState<PrayerTimesResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [isCityDropdownOpen, setIsCityDropdownOpen] = useState(false);
@@ -178,6 +183,7 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
     sound.playTap(soundEnabled);
     triggerHaptic('medium', vibrationEnabled);
     setSelectedCity(city);
+    setHasChosenCity(true);
     setIsCityDropdownOpen(false);
     if (typeof window !== 'undefined') {
       localStorage.setItem('user_prayer_city', city.id);
@@ -248,7 +254,9 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 text-xs font-bold text-neutral-800 dark:text-neutral-200 shadow-xs hover:border-emerald-500 transition"
           >
             <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>{selectedCity.name}، {selectedCity.country}</span>
+            <span>{activeSection === 'compass'
+              ? hasChosenCity ? `اختيار المدينة: ${selectedCity.name}` : 'اختيار مدينة يدوياً'
+              : `${selectedCity.name}، ${selectedCity.country}`}</span>
             <ChevronDown className="w-3.5 h-3.5 text-neutral-400 mr-1" />
           </button>
 
@@ -267,7 +275,7 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
                   }`}
                 >
                   <span>{city.name}</span>
-                  <span className={`text-[10px] ${city.id === selectedCity.id ? 'text-emerald-100' : 'text-neutral-400'}`}>
+                  <span className={`text-[10px] ${city.id === selectedCity.id && (activeSection === 'timings' || hasChosenCity) ? 'text-emerald-100' : 'text-neutral-400'}`}>
                     {city.country}
                   </span>
                 </button>
@@ -451,7 +459,7 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
       {/* SECTION 2: Qibla Compass View */}
       {activeSection === 'compass' && (
         <QiblaCompass
-          currentCity={selectedCity}
+          currentCity={hasChosenCity ? selectedCity : null}
           soundEnabled={soundEnabled}
           vibrationEnabled={vibrationEnabled}
         />
