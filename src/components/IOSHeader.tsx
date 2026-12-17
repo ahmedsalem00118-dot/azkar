@@ -73,7 +73,7 @@ export const IOSHeader: React.FC<IOSHeaderProps> = ({
             </button>
           )}
 
-          <PWAInstallButton compact />
+          <PWAInstallButton compact showIOSGuideButton={false} />
 
           <button
             onClick={onToggleSound}
