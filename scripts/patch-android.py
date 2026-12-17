@@ -40,12 +40,13 @@ if os.path.isdir(any26):
         os.remove(os.path.join(any26, f))
 print('patched')
 
-# Capacitor recreates android/ on CI. Install only the Azkar Android update bridge.
+# Capacitor recreates android/ on CI. Install the Azkar native bridges.
 from pathlib import Path
 import shutil
 
 native = Path(root) / 'app/src/main/java/com/azkar/app'
 shutil.copyfile('scripts/AzkarUpdater.java', native / 'AzkarUpdater.java')
+shutil.copyfile('scripts/AzkarHeading.java', native / 'AzkarHeading.java')
 activity = native / 'MainActivity.java'
 source = activity.read_text()
 original = 'public class MainActivity extends BridgeActivity {}'
@@ -55,6 +56,7 @@ activity.write_text(source.replace(original, '''public class MainActivity extend
     @Override
     public void onCreate(android.os.Bundle state) {
         registerPlugin(AzkarUpdater.class);
+        registerPlugin(AzkarHeading.class);
         super.onCreate(state);
     }
 }'''))
@@ -63,4 +65,9 @@ xml = manifest.read_text()
 marker = '<uses-permission android:name="android.permission.INTERNET" />'
 if xml.count(marker) != 1:
     raise RuntimeError('Unexpected Capacitor manifest template')
-manifest.write_text(xml.replace(marker, marker + '\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'))
+permissions = ('REQUEST_INSTALL_PACKAGES', 'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION')
+extra = ''.join(
+    f'\n    <uses-permission android:name="android.permission.{permission}" />'
+    for permission in permissions
+)
+manifest.write_text(xml.replace(marker, marker + extra))

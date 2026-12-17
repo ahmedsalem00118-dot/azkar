@@ -9,12 +9,22 @@ import {
 import { calculateQiblaAngle, calculateDistanceToMakkah } from '../utils/qiblaAndAdhan';
 import { CityOption } from '../utils/prayerTimes';
 import { sound, triggerHaptic } from '../utils/haptics';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 interface QiblaCompassProps {
-  currentCity: CityOption;
+  currentCity: CityOption | null;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
 }
+
+type HeadingReading = { heading?: number; accuracy?: number };
+interface AzkarHeadingPlugin {
+  start(position: { lat: number; lng: number; altitude: number }): Promise<{ available: boolean }>;
+  stop(): Promise<void>;
+  addListener(event: 'heading', listener: (reading: HeadingReading) => void): Promise<PluginListenerHandle>;
+}
+const nativeHeading = registerPlugin<AzkarHeadingPlugin>('AzkarHeading');
+const isNativeAndroid = Capacitor.getPlatform() === 'android';
 
 const normalizeHeading = (angle: number) => ((angle % 360) + 360) % 360;
 const shortestTurn = (from: number, to: number) => normalizeHeading(to - from + 180) - 180;
@@ -26,88 +36,111 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
 }) => {
   // Device heading in degrees (0 = North, 90 = East, 180 = South, 270 = West)
   const [liveHeading, setLiveHeading] = useState<number | null>(null);
-  const [manualHeading, setManualHeading] = useState<number | null>(null);
+  const [nativeSensorAvailable, setNativeSensorAvailable] = useState<boolean | null>(null);
+  const [headingAccuracy, setHeadingAccuracy] = useState<number | null>(null);
   const [dialHeading, setDialHeading] = useState(0);
   const [requiresOrientationPermission, setRequiresOrientationPermission] = useState<boolean>(false);
 
-  // GPS Coordinates state
-  const [gpsLocation, setGpsLocation] = useState<{
-    lat: number;
-    lng: number;
-    accuracy?: number;
-  } | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('user_qibla_gps');
-        if (saved) return JSON.parse(saved);
-      } catch {
-        // Ignore
-      }
-    }
-    return null;
-  });
-  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [gpsLocation, setGpsLocation] = useState<{ lat: number; lng: number; accuracy: number; altitude: number } | null>(null);
+  const [isLocating, setIsLocating] = useState(true);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [useGps, setUseGps] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('user_qibla_use_gps') === 'true';
-    }
-    return false;
-  });
+  const requestId = useRef(0);
+  const lastAlignedRef = useRef(false);
 
-  const lastAlignedRef = useRef<boolean>(false);
+  // Never use a default city or a persisted fix as if it were the current location.
+  const coordinates = gpsLocation ?? currentCity;
+  const qiblaAngle = coordinates ? calculateQiblaAngle(coordinates.lat, coordinates.lng) : null;
+  const distanceToMakkah = coordinates ? calculateDistanceToMakkah(coordinates.lat, coordinates.lng) : null;
 
-  // Determine active latitude and longitude
-  const activeLat = useGps && gpsLocation ? gpsLocation.lat : currentCity.lat;
-  const activeLng = useGps && gpsLocation ? gpsLocation.lng : currentCity.lng;
-
-  // Calculate target Qibla angle from true North
-  const qiblaAngle = calculateQiblaAngle(activeLat, activeLng);
-  // Calculate distance to Makkah in km
-  const distanceToMakkah = calculateDistanceToMakkah(activeLat, activeLng);
-
-  // Request GPS automatically or on click
   const requestGpsLocation = useCallback(() => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      setLocationError('خاصية تحديد الموقع غير مدعومة في هذا المتصفح');
+    const id = ++requestId.current;
+    setGpsLocation(null);
+    setLocationError(null);
+    if (!navigator.geolocation) {
+      setIsLocating(false);
+      setLocationError('تحديد الموقع غير متاح على هذا الجهاز. اختر مدينتك من القائمة بالأعلى.');
       return;
     }
 
     setIsLocating(true);
-    setLocationError(null);
-    sound.playTap(soundEnabled);
-    triggerHaptic('light', vibrationEnabled);
-
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: Math.round(pos.coords.accuracy),
-        };
-        setGpsLocation(coords);
-        setUseGps(true);
+      ({ coords }) => {
+        if (id !== requestId.current) return;
+        setGpsLocation({ lat: coords.latitude, lng: coords.longitude, accuracy: Math.round(coords.accuracy), altitude: coords.altitude ?? 0 });
         setIsLocating(false);
-        try {
-          localStorage.setItem('user_qibla_gps', JSON.stringify(coords));
-          localStorage.setItem('user_qibla_use_gps', 'true');
-        } catch {
-          // Ignore
-        }
-        sound.playComplete(soundEnabled);
-        triggerHaptic('success', vibrationEnabled);
       },
-      (err) => {
+      (error) => {
+        if (id !== requestId.current) return;
         setIsLocating(false);
-        if (err.code === 1) {
-          setLocationError('تم رفض إذن تحديد الموقع. يُرجى السماح به من إعدادات المتصفح');
-        } else {
-          setLocationError('تعذر تحديد الموقع تلقائياً. تم الاعتماد على المدينة المختارة');
-        }
+        setLocationError(error.code === 1
+          ? 'اسمح للتطبيق باستخدام الموقع، أو اختر مدينتك من القائمة بالأعلى.'
+          : 'تعذّر تحديد موقع الجهاز. حاول مجدداً أو اختر مدينتك من القائمة بالأعلى.');
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
-  }, [soundEnabled, vibrationEnabled]);
+  }, []);
+
+  useEffect(() => {
+    const firstRequest = window.setTimeout(requestGpsLocation, 0);
+    const refresh = () => {
+      if (!document.hidden) requestGpsLocation();
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(firstRequest);
+      ++requestId.current;
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [requestGpsLocation]);
+
+  const lat = coordinates?.lat;
+  const lng = coordinates?.lng;
+  const altitude = gpsLocation?.altitude ?? 0;
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    setLiveHeading(null);
+    setHeadingAccuracy(null);
+    setNativeSensorAvailable(null);
+    if (lat === undefined || lng === undefined) return;
+
+    let stopped = false;
+    let listener: PluginListenerHandle | undefined;
+    let expiration = 0;
+    const reset = () => {
+      window.clearTimeout(expiration);
+      setLiveHeading(null);
+      setHeadingAccuracy(null);
+    };
+    const visibility = () => { if (document.hidden) reset(); };
+    document.addEventListener('visibilitychange', visibility);
+    void (async () => {
+      try {
+        const handle = await nativeHeading.addListener('heading', reading => {
+          if (stopped || document.hidden) return;
+          reset();
+          if (typeof reading.heading !== 'number' || !Number.isFinite(reading.heading)) return;
+          setLiveHeading(normalizeHeading(reading.heading));
+          const parsed = reading.accuracy;
+          setHeadingAccuracy(typeof parsed === 'number' && Number.isFinite(parsed) && parsed >= 0 ? parsed : null);
+          expiration = window.setTimeout(reset, 3000);
+        });
+        if (stopped) { await handle.remove(); return; }
+        listener = handle;
+        const { available } = await nativeHeading.start({ lat, lng, altitude });
+        if (!stopped) {
+          setNativeSensorAvailable(available);
+          if (!available) reset();
+        }
+      } catch { if (!stopped) { setNativeSensorAvailable(false); reset(); } }
+    })();
+    return () => {
+      stopped = true;
+      window.clearTimeout(expiration);
+      document.removeEventListener('visibilitychange', visibility);
+      void listener?.remove().catch(() => {});
+      if (listener) void nativeHeading.stop().catch(() => {});
+    };
+  }, [lat, lng, altitude]);
 
   // Ask for the magnetometer as well as motion access where the browser requires consent.
   const requestOrientationPermission = async () => {
@@ -128,6 +161,7 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
   };
 
   useEffect(() => {
+    if (isNativeAndroid) return;
     const orientation = window.DeviceOrientationEvent as
       | (typeof DeviceOrientationEvent & { requestPermission?: unknown })
       | undefined;
@@ -183,18 +217,17 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
     };
   }, []);
 
-  // Keep GPS updates independent of the orientation listeners and their timeout.
-  useEffect(() => {
-    if (useGps && !gpsLocation) requestGpsLocation();
-  }, [requestGpsLocation, useGps, gpsLocation]);
-
-  const isSimulating = manualHeading !== null;
-  const isLive = liveHeading !== null && !isSimulating;
-  const effectiveHeading = manualHeading ?? liveHeading;
+  const effectiveHeading = liveHeading;
+  const isLive = liveHeading !== null;
   const shownHeading = effectiveHeading === null ? null : normalizeHeading(Math.round(effectiveHeading));
-  const rawDiff = effectiveHeading === null ? null : shortestTurn(effectiveHeading, qiblaAngle);
-  // Only a north-referenced sensor reading can confirm real alignment or trigger feedback.
-  const isAlignedWithQibla = isLive && rawDiff !== null && Math.abs(rawDiff) <= 4;
+  const poorNativeReading = headingAccuracy !== null && headingAccuracy > 20;
+  const rawDiff = effectiveHeading === null || qiblaAngle === null || poorNativeReading
+    ? null : shortestTurn(effectiveHeading, qiblaAngle);
+  // An approximate browser heading or a city fallback cannot confirm alignment.
+  const locationAccuracy = gpsLocation && distanceToMakkah
+    ? Math.asin(Math.min(1, gpsLocation.accuracy / (distanceToMakkah * 1000))) * (180 / Math.PI) : null;
+  const isAlignedWithQibla = isNativeAndroid && rawDiff !== null && headingAccuracy !== null && locationAccuracy !== null
+    && Math.abs(rawDiff) + headingAccuracy + locationAccuracy <= 8;
 
   // Keep the dial's CSS rotation continuous across 0°/360°. The animation
   // never feeds back into the heading, turn guidance, or alignment result.
@@ -234,36 +267,21 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
           <span>بوصلة القبلة الذكية</span>
         </div>
 
-        {/* Location selector / GPS toggle */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => {
-              if (useGps) {
-                setUseGps(false);
-                try {
-                  localStorage.setItem('user_qibla_use_gps', 'false');
-                } catch {}
-              } else {
-                requestGpsLocation();
-              }
-            }}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition flex items-center gap-1 border ${
-              useGps && gpsLocation
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-700 hover:border-emerald-500'
-            }`}
-            title="انقر للتبديل بين موقع GPS الدقيق والمدينة المختارة"
-          >
-            <Locate className={`w-3 h-3 ${isLocating ? 'animate-spin' : ''}`} />
-            <span>
-              {isLocating
-                ? 'جاري تحديد GPS...'
-                : useGps && gpsLocation
-                ? `GPS دقيق (±${gpsLocation.accuracy || 15}م)`
-                : `المدينة: ${currentCity.name}`}
-            </span>
-          </button>
-        </div>
+        {/* Fresh device location, or an explicitly selected city. */}
+        <button
+          onClick={requestGpsLocation}
+          disabled={isLocating}
+          aria-label="إعادة تحديد موقع الجهاز"
+          className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition flex items-center gap-1 border ${
+            gpsLocation ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-700'
+          }`}
+        >
+          <Locate className={`w-3 h-3 ${isLocating ? 'animate-spin' : ''}`} />
+          <span role="status">{isLocating ? 'جاري تحديد الموقع…'
+            : gpsLocation ? `موقع الجهاز (±${gpsLocation.accuracy} م)`
+            : currentCity ? `المدينة المختارة: ${currentCity.name}` : 'تحديد موقع الجهاز'}</span>
+        </button>
       </div>
 
       {/* Distance & Angle Quick Strip */}
@@ -271,14 +289,14 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
         <div className="flex items-center gap-1 text-neutral-600 dark:text-neutral-300">
           <span className="text-[11px] text-neutral-400">زاوية القبلة:</span>
           <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
-            {qiblaAngle}°
+            {qiblaAngle === null ? "غير متاحة" : `${qiblaAngle}°`}
           </span>
         </div>
 
         <div className="flex items-center gap-1 text-neutral-600 dark:text-neutral-300">
           <span className="text-[11px] text-neutral-400">المسافة إلى مكة:</span>
           <span className="font-bold text-neutral-800 dark:text-neutral-200 font-mono">
-            {distanceToMakkah.toLocaleString('ar-EG')} كم
+            {distanceToMakkah === null ? 'غير متاحة' : `${distanceToMakkah.toLocaleString('ar-EG')} كم`}
           </span>
         </div>
       </div>
@@ -288,14 +306,18 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
         {isAlignedWithQibla ? (
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-bold shadow-md shadow-emerald-600/20 animate-bounce">
             <span className="text-base">🕋</span>
-            <span>أنت متجه الآن نحو الكعبة المشرفة مباشرة! (تقبل الله طاعتكم)</span>
+            <span>الاتجاه قريب من القبلة بحسب قراءة حساسات الجهاز</span>
           </div>
         ) : (
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 text-xs font-bold">
-            {rawDiff === null ? (
-              <span>اتجاه القبلة من الشمال: {qiblaAngle}°. لا توجد قراءة حية للبوصلة.</span>
-            ) : isSimulating ? (
-              <span>محاكاة فقط · {Math.abs(rawDiff) <= 4 ? 'الزاوية المختارة توافق اتجاه القبلة' : 'لا تعكس اتجاه الهاتف'}</span>
+            {qiblaAngle === null ? (
+              <span>{isLocating ? 'بانتظار موقع الجهاز لحساب اتجاه القبلة' : 'اختر مدينتك لحساب اتجاه القبلة'}</span>
+            ) : rawDiff === null ? (
+              <span>اتجاه القبلة من الشمال الحقيقي: {qiblaAngle}°. {poorNativeReading ? 'قراءة الحساس غير دقيقة.'
+                : nativeSensorAvailable === false ? 'حساس الاتجاه غير متاح على هذا الجهاز.'
+                : isNativeAndroid ? 'ضع الهاتف بشكل أفقي لتعمل البوصلة الحية.' : 'لا توجد قراءة حية للبوصلة.'}</span>
+            ) : Math.abs(rawDiff) <= 4 ? (
+              <span>الاتجاه قريب بحسب قراءة البوصلة التقريبية.</span>
             ) : rawDiff > 0 ? (
               <>
                 <ArrowRight className="w-4 h-4 text-amber-500 animate-pulse" />
@@ -388,7 +410,7 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
           </div>
 
           {/* Qibla Direction Kaaba Indicator on Disc */}
-          <div
+          {qiblaAngle !== null && <div
             className="absolute inset-0 flex flex-col items-center justify-start pointer-events-none"
             style={{ transform: `rotate(${qiblaAngle}deg)` }}
           >
@@ -406,7 +428,7 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
             </div>
             {/* Guide line extending toward center */}
             <div className="w-0.5 h-20 bg-gradient-to-b from-emerald-500 to-transparent opacity-80" />
-          </div>
+          </div>}
 
         </div>
 
@@ -426,7 +448,7 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
       <div className="relative z-10 space-y-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
         
         <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400 font-semibold px-2">
-          <span>{isSimulating ? 'زاوية المحاكاة:' : 'الاتجاه الحالي للجهاز:'}</span>
+          <span>الاتجاه الحالي للجهاز:</span>
           <span className="font-mono font-bold text-neutral-900 dark:text-white text-sm">
             {shownHeading === null ? 'غير متاح' : `${shownHeading}° ${shownHeading >= 337.5 || shownHeading < 22.5 ? 'شمال' : shownHeading < 67.5 ? 'شمال شرق' : shownHeading < 112.5 ? 'شرق' : shownHeading < 157.5 ? 'جنوب شرق' : shownHeading < 202.5 ? 'جنوب' : shownHeading < 247.5 ? 'جنوب غرب' : shownHeading < 292.5 ? 'غرب' : 'شمال غرب'}`}
           </span>
@@ -436,34 +458,9 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
         <div className="flex items-center justify-between text-[11px] px-2">
           <span className="text-neutral-400 flex items-center gap-1.5">
             <span className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
-            <span>{isLive ? 'حساسات البوصلة الحية تعمل تلقائياً' : isSimulating ? 'وضع المحاكاة اليدوية' : 'لا توجد قراءة مرتبطة بالشمال'}</span>
+            <span>{isLive ? (headingAccuracy === null ? 'قراءة البوصلة الحية تقريبية' : `دقة قراءة الحساس: ±${Math.round(headingAccuracy)}°`) : 'لا توجد قراءة مرتبطة بالشمال'}</span>
           </span>
 
-          {(!isLive || isSimulating) && (
-            <button
-              onClick={() => setManualHeading(isSimulating ? null : qiblaAngle)}
-              className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline"
-            >
-              {isSimulating ? 'إنهاء المحاكاة' : 'محاكاة التوجيه للقبلة'}
-            </button>
-          )}
-        </div>
-
-        {/* Manually set angles are explicitly separated from live alignment. */}
-        <div className="p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-800">
-          <div className="flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400 mb-1">
-            <span>محاكاة زاوية البوصلة يدوياً:</span>
-            <span className="font-mono font-bold text-neutral-700 dark:text-neutral-300">{shownHeading === null ? 'غير متاحة' : `${shownHeading}°`}</span>
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="359"
-            aria-label="محاكاة زاوية البوصلة يدوياً"
-            value={shownHeading ?? 0}
-            onChange={e => setManualHeading(Number(e.target.value))}
-            className="w-full accent-emerald-600 h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg cursor-pointer"
-          />
         </div>
 
       </div>
