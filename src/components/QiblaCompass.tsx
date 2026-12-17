@@ -1,14 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { 
   Compass, 
-  MapPin, 
-  Navigation, 
-  Check, 
-  RotateCw, 
-  Sparkles, 
   Locate, 
   AlertCircle,
-  HelpCircle,
   ArrowRight,
   ArrowLeft
 } from 'lucide-react';
@@ -22,17 +16,19 @@ interface QiblaCompassProps {
   vibrationEnabled: boolean;
 }
 
+const normalizeHeading = (angle: number) => ((angle % 360) + 360) % 360;
+const shortestTurn = (from: number, to: number) => normalizeHeading(to - from + 180) - 180;
+
 export const QiblaCompass: React.FC<QiblaCompassProps> = ({
   currentCity,
   soundEnabled,
   vibrationEnabled,
 }) => {
   // Device heading in degrees (0 = North, 90 = East, 180 = South, 270 = West)
-  const [deviceHeading, setDeviceHeading] = useState<number>(0);
-  const [sensorActive, setSensorActive] = useState<boolean>(false);
-  const [requiresIOSPermission, setRequiresIOSPermission] = useState<boolean>(false);
-  const [permissionGranted, setPermissionGranted] = useState<boolean>(false);
-  const [manualOffset, setManualOffset] = useState<number>(0);
+  const [liveHeading, setLiveHeading] = useState<number | null>(null);
+  const [manualHeading, setManualHeading] = useState<number | null>(null);
+  const [dialHeading, setDialHeading] = useState(0);
+  const [requiresOrientationPermission, setRequiresOrientationPermission] = useState<boolean>(false);
 
   // GPS Coordinates state
   const [gpsLocation, setGpsLocation] = useState<{
@@ -60,7 +56,6 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
   });
 
   const lastAlignedRef = useRef<boolean>(false);
-  const headingRef = useRef<number>(0);
 
   // Determine active latitude and longitude
   const activeLat = useGps && gpsLocation ? gpsLocation.lat : currentCity.lat;
@@ -70,16 +65,6 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
   const qiblaAngle = calculateQiblaAngle(activeLat, activeLng);
   // Calculate distance to Makkah in km
   const distanceToMakkah = calculateDistanceToMakkah(activeLat, activeLng);
-
-  // Smooth angular interpolation
-  const updateHeadingSmooth = useCallback((newHeading: number) => {
-    const current = headingRef.current;
-    let diff = ((newHeading - current + 180) % 360) - 180;
-    // Low-pass filter damping
-    const smoothed = (current + diff * 0.4 + 360) % 360;
-    headingRef.current = smoothed;
-    setDeviceHeading(Math.round(smoothed));
-  }, []);
 
   // Request GPS automatically or on click
   const requestGpsLocation = useCallback(() => {
@@ -124,107 +109,98 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
     );
   }, [soundEnabled, vibrationEnabled]);
 
-  // Request iOS 13+ DeviceOrientation permission
-  const requestIOSPermission = async () => {
+  // Ask for the magnetometer as well as motion access where the browser requires consent.
+  const requestOrientationPermission = async () => {
     sound.playTap(soundEnabled);
     triggerHaptic('medium', vibrationEnabled);
 
-    if (
-      typeof window !== 'undefined' &&
-      typeof (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission === 'function'
-    ) {
-      try {
-        const response = await (DeviceOrientationEvent as unknown as { requestPermission: () => Promise<string> }).requestPermission();
-        if (response === 'granted') {
-          setPermissionGranted(true);
-          setRequiresIOSPermission(false);
-          attachCompassListeners();
-        } else {
-          setSensorActive(false);
-        }
-      } catch {
-        setSensorActive(false);
+    const orientation = window.DeviceOrientationEvent as
+      | (typeof DeviceOrientationEvent & { requestPermission?: (absolute?: boolean) => Promise<string> })
+      | undefined;
+    if (typeof orientation?.requestPermission !== 'function') return;
+    try {
+      if (await orientation.requestPermission(true) === 'granted') {
+        setRequiresOrientationPermission(false);
       }
+    } catch {
+      // Keep the permission prompt and static bearing available to retry.
     }
   };
 
-  // Attach sensors for both iOS and Android (deviceorientationabsolute & deviceorientation)
-  const attachCompassListeners = useCallback(() => {
-    if (typeof window === 'undefined') return;
-
-    // Check if iOS requires explicit permission
-    if (
-      typeof (DeviceOrientationEvent as unknown as { requestPermission?: unknown }).requestPermission === 'function' &&
-      !permissionGranted
-    ) {
-      setRequiresIOSPermission(true);
+  useEffect(() => {
+    const orientation = window.DeviceOrientationEvent as
+      | (typeof DeviceOrientationEvent & { requestPermission?: unknown })
+      | undefined;
+    if (typeof orientation?.requestPermission === 'function') {
+      setRequiresOrientationPermission(true);
     }
+
+    // A stationary compass may not emit repeated events. Keep a valid reading
+    // until the source reports it unavailable or the app goes to the background.
+    const onVisibilityChange = () => {
+      if (document.hidden) setLiveHeading(null);
+    };
 
     const handleOrientation = (e: DeviceOrientationEvent) => {
-      const webkitEvent = e as DeviceOrientationEvent & { webkitCompassHeading?: number };
+      if (document.hidden) return;
+      const { webkitCompassHeading, webkitCompassAccuracy } = e as DeviceOrientationEvent & {
+        webkitCompassHeading?: number;
+        webkitCompassAccuracy?: number;
+      };
       let heading: number | null = null;
 
-      // 1. iOS: webkitCompassHeading gives true compass heading (0 = North)
-      if (typeof webkitEvent.webkitCompassHeading !== 'undefined' && webkitEvent.webkitCompassHeading !== null) {
-        heading = webkitEvent.webkitCompassHeading;
-      } 
-      // 2. Android Chrome / Standard orientation
-      else if (e.alpha !== null && typeof e.alpha === 'number') {
-        // e.alpha increases counter-clockwise; compass heading increases clockwise
-        heading = (360 - e.alpha) % 360;
-
-        // Screen orientation compensation if device is rotated
-        const screenAngle = 
-          (window.screen?.orientation?.angle !== undefined) 
-            ? window.screen.orientation.angle 
-            : (typeof window.orientation === 'number' ? window.orientation : 0);
-
-        heading = (heading + screenAngle) % 360;
+      // WebKit can supply a compass-specific heading even when alpha is relative.
+      // Negative heading or accuracy is a WebKit invalid/unavailable sentinel.
+      if (typeof webkitCompassHeading === 'number' && Number.isFinite(webkitCompassHeading) &&
+          webkitCompassHeading >= 0 && webkitCompassHeading <= 360 &&
+          (webkitCompassAccuracy === undefined ||
+           (Number.isFinite(webkitCompassAccuracy) && webkitCompassAccuracy >= 0))) {
+        heading = webkitCompassHeading;
+      } else if (e.absolute === true && typeof e.alpha === 'number' && Number.isFinite(e.alpha) &&
+                 e.alpha >= 0 && e.alpha < 360) {
+        const screenAngle = window.screen?.orientation?.angle ?? window.orientation ?? 0;
+        heading = -e.alpha + screenAngle;
+      }
+      if (heading === null || !Number.isFinite(heading)) {
+        // Relative events may arrive alongside absolute ones. Ignore them,
+        // but clear the heading if the compass source reports an invalid reading.
+        if (e.absolute === true || e.type === 'deviceorientationabsolute' ||
+            typeof webkitCompassHeading === 'number') setLiveHeading(null);
+        return;
       }
 
-      if (heading !== null && !isNaN(heading)) {
-        setSensorActive(true);
-        setRequiresIOSPermission(false);
-        updateHeadingSmooth(heading);
-      }
+      setLiveHeading(normalizeHeading(heading));
+      setRequiresOrientationPermission(false);
     };
 
-    // Listen on 'deviceorientationabsolute' first (Android Chrome precision compass)
-    if ('ondeviceorientationabsolute' in window) {
-      window.addEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
-    }
-    // Also listen on standard 'deviceorientation' (iOS and cross-browser fallback)
+    window.addEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
     window.addEventListener('deviceorientation', handleOrientation, true);
-
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      if ('ondeviceorientationabsolute' in window) {
-        window.removeEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
-      }
+      window.removeEventListener('deviceorientationabsolute', handleOrientation as EventListener, true);
       window.removeEventListener('deviceorientation', handleOrientation, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [permissionGranted, updateHeadingSmooth]);
+  }, []);
 
-  // Initial setup: start compass listeners and auto-detect GPS if previously enabled
+  // Keep GPS updates independent of the orientation listeners and their timeout.
   useEffect(() => {
-    const cleanup = attachCompassListeners();
-    // Auto-detect GPS on initial load if user already has it or allows it
-    if (useGps && !gpsLocation) {
-      requestGpsLocation();
-    }
-    return cleanup;
-  }, [attachCompassListeners, requestGpsLocation, useGps, gpsLocation]);
+    if (useGps && !gpsLocation) requestGpsLocation();
+  }, [requestGpsLocation, useGps, gpsLocation]);
 
-  // Effective heading including any manual slider adjustment
-  const effectiveHeading = (deviceHeading + manualOffset + 360) % 360;
+  const isSimulating = manualHeading !== null;
+  const isLive = liveHeading !== null && !isSimulating;
+  const effectiveHeading = manualHeading ?? liveHeading;
+  const shownHeading = effectiveHeading === null ? null : normalizeHeading(Math.round(effectiveHeading));
+  const rawDiff = effectiveHeading === null ? null : shortestTurn(effectiveHeading, qiblaAngle);
+  // Only a north-referenced sensor reading can confirm real alignment or trigger feedback.
+  const isAlignedWithQibla = isLive && rawDiff !== null && Math.abs(rawDiff) <= 4;
 
-  // Shortest angular difference between phone heading and Qibla:
-  // positive = Kaaba is to the right / clockwise
-  // negative = Kaaba is to the left / counter-clockwise
-  const rawDiff = ((qiblaAngle - effectiveHeading + 540) % 360) - 180;
-  const absDiff = Math.abs(rawDiff);
-
-  // Within 4 degrees is considered facing the Kaaba
-  const isAlignedWithQibla = absDiff <= 4;
+  // Keep the dial's CSS rotation continuous across 0°/360°. The animation
+  // never feeds back into the heading, turn guidance, or alignment result.
+  useLayoutEffect(() => {
+    setDialHeading(previous => previous + shortestTurn(previous, effectiveHeading ?? 0));
+  }, [effectiveHeading]);
 
   // Trigger feedback when transitioning into alignment
   useEffect(() => {
@@ -316,7 +292,11 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
           </div>
         ) : (
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 text-xs font-bold">
-            {rawDiff > 0 ? (
+            {rawDiff === null ? (
+              <span>اتجاه القبلة من الشمال: {qiblaAngle}°. لا توجد قراءة حية للبوصلة.</span>
+            ) : isSimulating ? (
+              <span>محاكاة فقط · {Math.abs(rawDiff) <= 4 ? 'الزاوية المختارة توافق اتجاه القبلة' : 'لا تعكس اتجاه الهاتف'}</span>
+            ) : rawDiff > 0 ? (
               <>
                 <ArrowRight className="w-4 h-4 text-amber-500 animate-pulse" />
                 <span>أدر الهاتف يميناً بمقدار {Math.round(rawDiff)}° للوصول للقبلة</span>
@@ -331,17 +311,17 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
         )}
       </div>
 
-      {/* iOS Safari Permission prompt banner if orientation is blocked */}
-      {requiresIOSPermission && (
+      {/* Orientation permission prompt on browsers that require an explicit tap */}
+      {requiresOrientationPermission && (
         <div className="relative z-10 my-3 p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/40 text-center space-y-2">
           <p className="text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
-            يتطلب متصفح الآيفون (Safari) نقرة واحدة لتفعيل حساسات البوصلة الحية:
+            اسمح بالوصول إلى حساسات الجهاز لتشغيل البوصلة الحية:
           </p>
           <button
-            onClick={requestIOSPermission}
+            onClick={requestOrientationPermission}
             className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition active:scale-95"
           >
-            تفعيل البوصلة التلقائية على الآيفون
+            تفعيل حساسات البوصلة
           </button>
         </div>
       )}
@@ -358,11 +338,13 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
       <div className="relative w-64 h-64 sm:w-72 sm:h-72 mx-auto my-3 flex items-center justify-center select-none">
         
         {/* Top Direction Indicator (12 o'clock pointer of phone) */}
-        <div className="absolute -top-1 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none">
-          <div className={`w-0 h-0 border-x-[6px] border-x-transparent border-t-[10px] ${
-            isAlignedWithQibla ? 'border-t-emerald-500' : 'border-t-amber-500'
-          }`} />
-        </div>
+        {effectiveHeading !== null && (
+          <div className="absolute -top-1 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none">
+            <div className={`w-0 h-0 border-x-[6px] border-x-transparent border-t-[10px] ${
+              isAlignedWithQibla ? 'border-t-emerald-500' : 'border-t-amber-500'
+            }`} />
+          </div>
+        )}
 
         {/* Outer Ring */}
         <div className={`absolute inset-0 rounded-full border-4 transition-all duration-300 ${
@@ -374,7 +356,7 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
         {/* Rotating Compass Disc (rotates opposite to phone heading) */}
         <div 
           className="absolute inset-0 rounded-full transition-transform duration-150 ease-out flex items-center justify-center"
-          style={{ transform: `rotate(${-effectiveHeading}deg)` }}
+          style={{ transform: `rotate(${-dialHeading}deg)` }}
         >
           {/* Degree Ticks around dial */}
           {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(deg => {
@@ -444,41 +426,42 @@ export const QiblaCompass: React.FC<QiblaCompassProps> = ({
       <div className="relative z-10 space-y-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
         
         <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400 font-semibold px-2">
-          <span>الاتجاه الحالي للجهاز:</span>
+          <span>{isSimulating ? 'زاوية المحاكاة:' : 'الاتجاه الحالي للجهاز:'}</span>
           <span className="font-mono font-bold text-neutral-900 dark:text-white text-sm">
-            {effectiveHeading}° {effectiveHeading >= 337.5 || effectiveHeading < 22.5 ? 'شمال' : effectiveHeading < 67.5 ? 'شمال شرق' : effectiveHeading < 112.5 ? 'شرق' : effectiveHeading < 157.5 ? 'جنوب شرق' : effectiveHeading < 202.5 ? 'جنوب' : effectiveHeading < 247.5 ? 'جنوب غرب' : effectiveHeading < 292.5 ? 'غرب' : 'شمال غرب'}
+            {shownHeading === null ? 'غير متاح' : `${shownHeading}° ${shownHeading >= 337.5 || shownHeading < 22.5 ? 'شمال' : shownHeading < 67.5 ? 'شمال شرق' : shownHeading < 112.5 ? 'شرق' : shownHeading < 157.5 ? 'جنوب شرق' : shownHeading < 202.5 ? 'جنوب' : shownHeading < 247.5 ? 'جنوب غرب' : shownHeading < 292.5 ? 'غرب' : 'شمال غرب'}`}
           </span>
         </div>
 
         {/* Sensor State Banner */}
         <div className="flex items-center justify-between text-[11px] px-2">
           <span className="text-neutral-400 flex items-center gap-1.5">
-            <span className={`w-2 h-2 rounded-full ${sensorActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
-            <span>{sensorActive ? 'حساسات البوصلة الحية تعمل تلقائياً' : 'وضع المعايرة (حاسوب شخصي / بدون مستشعر مغناطيسي)'}</span>
+            <span className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
+            <span>{isLive ? 'حساسات البوصلة الحية تعمل تلقائياً' : isSimulating ? 'وضع المحاكاة اليدوية' : 'لا توجد قراءة مرتبطة بالشمال'}</span>
           </span>
 
-          {!sensorActive && (
+          {(!isLive || isSimulating) && (
             <button
-              onClick={() => setManualOffset(qiblaAngle - deviceHeading)}
+              onClick={() => setManualHeading(isSimulating ? null : qiblaAngle)}
               className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline"
             >
-              محاكاة التوجيه للقبلة
+              {isSimulating ? 'إنهاء المحاكاة' : 'محاكاة التوجيه للقبلة'}
             </button>
           )}
         </div>
 
-        {/* Manual Calibration Slider (works anywhere, especially desktops or manual adjustments) */}
+        {/* Manually set angles are explicitly separated from live alignment. */}
         <div className="p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-800">
           <div className="flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400 mb-1">
-            <span>معايرة زاوية البوصلة يدوياً:</span>
-            <span className="font-mono font-bold text-neutral-700 dark:text-neutral-300">{effectiveHeading}°</span>
+            <span>محاكاة زاوية البوصلة يدوياً:</span>
+            <span className="font-mono font-bold text-neutral-700 dark:text-neutral-300">{shownHeading === null ? 'غير متاحة' : `${shownHeading}°`}</span>
           </div>
           <input
             type="range"
             min="0"
-            max="360"
-            value={effectiveHeading}
-            onChange={e => setManualOffset(Number(e.target.value) - deviceHeading)}
+            max="359"
+            aria-label="محاكاة زاوية البوصلة يدوياً"
+            value={shownHeading ?? 0}
+            onChange={e => setManualHeading(Number(e.target.value))}
             className="w-full accent-emerald-600 h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg cursor-pointer"
           />
         </div>
