@@ -3,7 +3,10 @@ import { Download, Smartphone } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallGuide } from './PWAInstallGuide';
 
-export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+export const PWAInstallButton: React.FC<{ compact?: boolean; showIOSGuideButton?: boolean }> = ({
+  compact = false,
+  showIOSGuideButton = true,
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -14,6 +17,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
 
   // iOS Safari flow
   if (isIOS || !isInstallable) {
+    if (!showIOSGuideButton) return null;
     return (
       <>
         <button
